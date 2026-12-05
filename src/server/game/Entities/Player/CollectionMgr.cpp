@@ -31,6 +31,49 @@
 namespace
 {
     MountDefinitionMap FactionSpecificMounts;
+
+    // Static item appearances known by every player
+    uint32 constexpr hiddenAppearanceItems[] =
+    {
+        134110, // Hidden Helm
+        134111, // Hidden Cloak
+        134112, // Hidden Shoulder
+        168659, // Hidden Chestpiece
+        142503, // Hidden Shirt
+        142504, // Hidden Tabard
+        168665, // Hidden Bracers
+        158329, // Hidden Gloves
+        143539, // Hidden Belt
+        168664  // Hidden Boots
+    };
+
+    // Bits of the given 32-appearance block that belong to hidden appearances
+    uint32 GetHiddenAppearanceMask(uint32 blockIndex)
+    {
+        static std::unordered_map<uint32, uint32> masks = []
+        {
+            std::unordered_map<uint32, uint32> result;
+            for (uint32 hiddenItem : hiddenAppearanceItems)
+                if (ItemModifiedAppearanceEntry const* e = sDB2Manager.GetItemModifiedAppearance(hiddenItem, 0))
+                    result[e->ID / 32] |= 1u << (e->ID % 32);
+            return result;
+        }();
+
+        auto itr = masks.find(blockIndex);
+        return itr != masks.end() ? itr->second : 0;
+    }
+
+    EnumFlag<ToyFlags> GetToyFlags(bool isFavourite, bool hasFanfare)
+    {
+        ToyFlags flags = ToyFlags::None;
+        if (isFavourite)
+            flags |= ToyFlags::Favorite;
+
+        if (hasFanfare)
+            flags |= ToyFlags::HasFanfare;
+
+        return flags;
+    }
 }
 
 void CollectionMgr::LoadMountDefinitions()
@@ -68,21 +111,6 @@ void CollectionMgr::LoadMountDefinitions()
     } while (result->NextRow());
 
     TC_LOG_INFO("server.loading", ">> Loaded " SZFMTD " mount definitions in %u ms", FactionSpecificMounts.size(), GetMSTimeDiffToNow(oldMSTime));
-}
-
-namespace
-{
-    EnumFlag<ToyFlags> GetToyFlags(bool isFavourite, bool hasFanfare)
-    {
-        ToyFlags flags = ToyFlags::None;
-        if (isFavourite)
-            flags |= ToyFlags::Favorite;
-
-        if (hasFanfare)
-            flags |= ToyFlags::HasFanfare;
-
-        return flags;
-    }
 }
 
 CollectionMgr::CollectionMgr(WorldSession* owner) : _owner(owner), _appearances(std::make_unique<boost::dynamic_bitset<uint32>>())
@@ -501,9 +529,10 @@ private:
 void CollectionMgr::LoadItemAppearances()
 {
     Player* owner = _owner->GetPlayer();
-    boost::to_block_range(*_appearances, DynamicBitsetBlockOutputIterator([owner](uint32 blockValue)
+    uint32 blockIndex = 0;
+    boost::to_block_range(*_appearances, DynamicBitsetBlockOutputIterator([owner, &blockIndex](uint32 blockValue)
     {
-        owner->AddTransmogBlock(blockValue);
+        owner->AddTransmogBlock(blockValue & ~GetHiddenAppearanceMask(blockIndex++));
     }));
 
     for (auto itr = _temporaryAppearances.begin(); itr != _temporaryAppearances.end(); ++itr)
@@ -536,21 +565,6 @@ void CollectionMgr::LoadAccountItemAppearances(PreparedQueryResult knownAppearan
             _favoriteAppearances[favoriteAppearances->Fetch()[0].GetUInt32()] = FavoriteAppearanceState::Unchanged;
         } while (favoriteAppearances->NextRow());
     }
-
-    // Static item appearances known by every player
-    static uint32 constexpr hiddenAppearanceItems[] =
-    {
-        134110, // Hidden Helm
-        134111, // Hidden Cloak
-        134112, // Hidden Shoulder
-        168659, // Hidden Chestpiece
-        142503, // Hidden Shirt
-        142504, // Hidden Tabard
-        168665, // Hidden Bracers
-        158329, // Hidden Gloves
-        143539, // Hidden Belt
-        168664  // Hidden Boots
-    };
 
     for (uint32 hiddenItem : hiddenAppearanceItems)
     {
